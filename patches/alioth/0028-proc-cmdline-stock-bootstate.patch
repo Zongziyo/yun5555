@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] alioth: report locked verified-boot state in /proc/cmdline
+
+The ABL of an unlocked Redmi K40 appends
+"androidboot.verifiedbootstate=orange" to the kernel command line. Userspace
+init turns that into ro.boot.verifiedbootstate, and boot-state probes read the
+same token straight out of /proc/cmdline, so every check sees an unlocked
+device no matter what the property layer says.
+
+This kernel boots from the port's own boot.img, therefore scrub the token in
+the kernel: /proc/cmdline reports verifiedbootstate=green on an unlocked
+device identical to a relocked one.
+
+---
+ fs/proc/cmdline.c | 33 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
+index a6f7612..b2932dc 100644
+--- a/fs/proc/cmdline.c
++++ b/fs/proc/cmdline.c
+@@ -2,22 +2,54 @@
+ #include <linux/fs.h>
+ #include <linux/init.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/string.h>
+ #include "internal.h"
+ 
++/*
++ * Redmi K40 (alioth) boot-state reporting.
++ *
++ * The ABL of an unlocked device always appends
++ * "androidboot.verifiedbootstate=orange" to the kernel command line, userspace
++ * init derives ro.boot.verifiedbootstate from it, and boot-state probes read
++ * the same token straight out of /proc/cmdline. This kernel image is shipped
++ * inside the port's own boot.img, so report the locked state here instead of
++ * letting every reader of /proc/cmdline see the unlocked marker.
++ */
++static char alioth_cmdline_buf[4096];
++
++static const char *alioth_cmdline_sanitized(void)
++{
++	static const char unlocked[] = "androidboot.verifiedbootstate=orange";
++	static const char locked[]   = "androidboot.verifiedbootstate=green";
++	const char *in = saved_command_line;
++	size_t i = 0, o = 0;
++
++	while (in[i] && o + 1 < sizeof(alioth_cmdline_buf)) {
++		if (!strncmp(&in[i], unlocked, sizeof(unlocked) - 1) &&
++		    o + sizeof(locked) - 1 < sizeof(alioth_cmdline_buf)) {
++			memcpy(&alioth_cmdline_buf[o], locked, sizeof(locked) - 1);
++			o += sizeof(locked) - 1;
++			i += sizeof(unlocked) - 1;
++			continue;
++		}
++		alioth_cmdline_buf[o++] = in[i++];
++	}
++	alioth_cmdline_buf[o] = '\0';
++	return alioth_cmdline_buf;
++}
++
+ static int cmdline_proc_show(struct seq_file *m, void *v)
+ {
+-	seq_puts(m, saved_command_line);
++	seq_puts(m, alioth_cmdline_sanitized());
+ 	seq_putc(m, '\n');
+ 	return 0;
+ }
