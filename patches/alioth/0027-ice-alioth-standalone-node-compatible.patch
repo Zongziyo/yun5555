@@ -1,0 +1,22 @@
+From: K40 builder <k40@local>
+Subject: [PATCH] soc: qcom: ice: accept the standalone ICE node compatible on alioth
+
+The recipe DTS binds ICE through the "qcom,ice" phandle, so ice->dev is the ICE
+platform device, not the UFS host.  The SM8250 UFS-CE gate only matched
+"qcom,sm8250-ufshc" and therefore never enabled use_ufs_ce on alioth:
+HW_WRAPPED was not advertised, /data could not be decrypted and blk-crypto
+fell back to software and crashed in __blk_crypto_evict_key().
+
+---
+--- a/drivers/soc/qcom/ice.c
++++ b/drivers/soc/qcom/ice.c
+@@ -129,7 +129,8 @@
+ 
+ 	if (major == 3 && minor == 1 &&
+ 	    (of_machine_is_compatible("xiaomi,psyche") || of_machine_is_compatible("xiaomi,alioth")) &&
+-	    of_device_is_compatible(dev->of_node, "qcom,sm8250-ufshc")) {
++	    (of_device_is_compatible(dev->of_node, "qcom,sm8250-ufshc") ||
++	     of_device_is_compatible(dev->of_node, "qcom,inline-crypto-engine"))) {
+ 		ice->use_ufs_ce = qcom_scm_ice_ufs_ce_available();
+ 		dev_info(dev, "SM8250 UFS CE firmware ABI %s\n",
+ 			 ice->use_ufs_ce ? "available" : "unavailable");
