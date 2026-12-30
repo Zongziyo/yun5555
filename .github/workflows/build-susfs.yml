@@ -34,6 +34,21 @@ jobs:
       - name: Check repository consistency
         run: bash scripts/check-repo.sh
 
+      # The kernel code is psyche 6.18.68 but it must look like the ROM stock
+      # kernel (6.18.39-k40-ack618, builder@alioth, build date before the ROM
+      # build/security-patch date) so kernel-identity probes and vendor module
+      # vermagic checks see a stock kernel.
+      - name: Rewrite recipe to stock kernel identity (6.18.39-k40-ack618)
+        run: |
+          set -euo pipefail
+          sed -i 's/SUBLEVEL = 68/SUBLEVEL = 39/' scripts/build-ci.sh
+          sed -i 's/^EXPECTED_KERNEL_RELEASE=.*/EXPECTED_KERNEL_RELEASE="6.18.39-k40-ack618"/' scripts/build-ci.sh
+          sed -i 's/6\.18\.68-Ikun-KirinNova/6.18.39-k40-ack618/g' scripts/build-ci.sh
+          sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-k40-ack618"/' alioth-ack618.fragment
+          echo '--- rewritten identity ---'
+          grep -n 'SUBLEVEL = 39\|EXPECTED_KERNEL_RELEASE\|Kernel release target' scripts/build-ci.sh | head -5
+          grep -n '^CONFIG_LOCALVERSION' alioth-ack618.fragment
+
       - name: Resolve psyche ref to a commit
         id: psyche
         env:
@@ -54,7 +69,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ccache
-          key: ccache-alioth-susfs-${{ hashFiles('alioth-ack618.fragment') }}
+          key: ccache-alioth-susfs-stock39-${{ hashFiles('alioth-ack618.fragment') }}
           restore-keys: |
             ccache-alioth-susfs-
             ccache-alioth-psyche-kgsl-
@@ -93,8 +108,9 @@ jobs:
         env:
           SRC: ${{ runner.temp }}/ack-6.18
           OUT: ${{ runner.temp }}/out-alioth
-          KBUILD_BUILD_USER: "KirinNova"
+          KBUILD_BUILD_USER: "builder"
           KBUILD_BUILD_HOST: "alioth"
+          KBUILD_BUILD_TIMESTAMP: "Mon Oct 20 10:32:18 CST 2026"
         run: bash scripts/build-ci.sh
 
       - name: Package AnyKernel3 zip
@@ -143,7 +159,7 @@ jobs:
           name: alioth ACK 6.18 + SUSFS #${{ github.run_number }}
           body: |
             Image.gz / DTBs / msm_kgsl.ko / camera.ko / mhi_pci_generic.ko + AnyKernel3 zip.
-            Kernel release: 6.18.68-Ikun-KirinNova, BakaSU inline SUSFS hook.
+            Kernel release: 6.18.39-k40-ack618 (stock identity, psyche 6.18.68 base), BakaSU inline SUSFS hook.
           files: |
             dist/*
           fail_on_unmatched_files: false
