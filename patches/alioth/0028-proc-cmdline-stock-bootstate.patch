@@ -1,26 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-Subject: [PATCH] alioth: report locked verified-boot state in /proc/cmdline
-
-The ABL of an unlocked Redmi K40 appends
-"androidboot.verifiedbootstate=orange" to the kernel command line. Userspace
-init turns that into ro.boot.verifiedbootstate, and boot-state probes read the
-same token straight out of /proc/cmdline, so every check sees an unlocked
-device no matter what the property layer says.
-
-This kernel boots from the port's own boot.img, therefore scrub the token in
-the kernel: /proc/cmdline reports verifiedbootstate=green on an unlocked
-device identical to a relocked one.
-
----
- fs/proc/cmdline.c | 33 ++++++++++++++++++++++++++++++++-
- 1 file changed, 32 insertions(+), 1 deletion(-)
-
 diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
-index a6f7612..b2932dc 100644
+index a6f7612..aa9d250 100644
 --- a/fs/proc/cmdline.c
 +++ b/fs/proc/cmdline.c
-@@ -2,22 +2,54 @@
- #include <linux/fs.h>
+@@ -3,11 +3,45 @@
  #include <linux/init.h>
  #include <linux/proc_fs.h>
  #include <linux/seq_file.h>
