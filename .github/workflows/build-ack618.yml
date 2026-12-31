@@ -139,6 +139,11 @@ jobs:
           PY
           grep -n '^CONFIG_EXTRA_FIRMWARE' alioth-ack618.fragment
 
+      - name: Apply blk-crypto eviction NULL-deref fix
+        env:
+          SRC: ${{ runner.temp }}/ack-6.18
+        run: python3 scripts/patch-blk-crypto-evict-null.py "$SRC"
+
       - name: Build ACK 6.18 Image, msm_kgsl.ko, camera.ko and alioth DTBs
         env:
           SRC: ${{ runner.temp }}/ack-6.18
@@ -149,6 +154,15 @@ jobs:
         run: |
           set -o pipefail
           bash scripts/build-ci.sh 2>&1 | tee /tmp/build.log
+
+      - name: Collect build log (always)
+        if: always()
+        run: |
+          mkdir -p dist
+          cp /tmp/build.log dist/build.log 2>/dev/null || true
+          grep -nE "error:|Error [0-9]|ERROR:" dist/build.log | tail -200 > dist/errors.txt || true
+          echo "--- errors.txt ---"
+          cat dist/errors.txt || true
 
       - name: Verify firmware embedded into Image
         run: |
@@ -180,6 +194,7 @@ jobs:
           body: |
             Image-full with built-in ath11k QCA6390 firmware (amss/m3/board/board-2/regdb) and SDX55M sbl1.
             Kernel release 6.18.68-Ikun-KirinNova, same config as run72 plus the built-in firmware list.
+            Also carries the blk-crypto eviction NULL-deref fix (dm table load no longer panics).
           files: |
             dist/Image-full
             dist/Image.gz
@@ -188,3 +203,16 @@ jobs:
             dist/mhi_pci_generic.ko
             dist/effective.config
             dist/Module.symvers
+
+      - name: Publish build log (always)
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: k40-log-${{ github.run_number }}
+          name: build log run ${{ github.run_number }} (${{ job.status }})
+          body: |
+            workflow result: ${{ job.status }}
+            commit: ${{ github.sha }}
+          files: |
+            dist/build.log
+            dist/errors.txt
