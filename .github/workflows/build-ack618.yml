@@ -14,6 +14,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -84,19 +87,104 @@ jobs:
           git -C "$RUNNER_TEMP/ack-6.18" reset --hard HEAD
           git -C "$RUNNER_TEMP/ack-6.18" clean -fd
 
-      - name: Build ACK 6.18 Image (full + console embedded DTB), msm_kgsl.ko, and alioth DTBs
+      - name: Enable built-in K40 ath11k + SDX55M firmware
+        env:
+          SRC: ${{ runner.temp }}/ack-6.18
+        run: |
+          set -euo pipefail
+          FW_BASE="${ALIOTH_FW_BASE:-https://aka.doubaocdn.com/s}"
+          FW_DIR="$SRC/firmware/ath11k/QCA6390/hw2.0"
+          MBN_DIR="$SRC/firmware/qcom/sdx55m"
+          mkdir -p "$FW_DIR" "$MBN_DIR"
+          fetch() {
+            local url="$1" dest="$2"
+            if [ -s "$dest" ]; then echo "  keep $(basename "$dest")"; return 0; fi
+            curl -LSsf --retry 8 --retry-delay 5 --retry-all-errors --connect-timeout 20 "$url" -o "$dest"
+            echo "  fetched $(basename "$dest") $(stat -c %s "$dest") bytes"
+          }
+          fetch "$FW_BASE/A9YGAaUFiZ" "$FW_DIR/amss.bin"
+          fetch "$FW_BASE/mG0qMqZ7F1" "$FW_DIR/m3.bin"
+          fetch "$FW_BASE/EGLIdRN0CI" "$FW_DIR/board.bin"
+          fetch "$FW_BASE/V4faZlf5Ad" "$FW_DIR/board-2.bin"
+          fetch "$FW_BASE/VjjaiJGN9P" "$FW_DIR/regdb.bin"
+          fetch "$FW_BASE/xWPteFdKnV" "$MBN_DIR/sbl1.mbn"
+          ls -l "$FW_DIR" "$MBN_DIR"
+
+      - name: Append ath11k/SDX55M firmware to CONFIG_EXTRA_FIRMWARE
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          extra = (
+              "ath11k/QCA6390/hw2.0/amss.bin ath11k/QCA6390/hw2.0/m3.bin "
+              "ath11k/QCA6390/hw2.0/board.bin ath11k/QCA6390/hw2.0/board-2.bin "
+              "ath11k/QCA6390/hw2.0/regdb.bin qcom/sdx55m/sbl1.mbn"
+          )
+          p = Path("alioth-ack618.fragment")
+          out = []
+          hit = False
+          for line in p.read_text().splitlines(keepends=True):
+              if line.startswith('CONFIG_EXTRA_FIRMWARE="'):
+                  hit = True
+                  body = line.split('"')[1]
+                  if "ath11k/QCA6390" not in body:
+                      body = body + " " + extra
+                  out.append('CONFIG_EXTRA_FIRMWARE="' + body + '"\n')
+              else:
+                  out.append(line)
+          if not hit:
+              raise SystemExit("ERROR: CONFIG_EXTRA_FIRMWARE line not found")
+          p.write_text("".join(out))
+          print("fragment updated")
+          PY
+          grep -n '^CONFIG_EXTRA_FIRMWARE' alioth-ack618.fragment
+
+      - name: Build ACK 6.18 Image, msm_kgsl.ko, camera.ko and alioth DTBs
         env:
           SRC: ${{ runner.temp }}/ack-6.18
           OUT: ${{ runner.temp }}/out-alioth
           DTB_ONLY: ${{ inputs.dtb_only == true && '1' || '0' }}
           KBUILD_BUILD_USER: "KirinNova"
           KBUILD_BUILD_HOST: "alioth"
-        run: bash scripts/build-ci.sh
+        run: |
+          set -o pipefail
+          bash scripts/build-ci.sh 2>&1 | tee /tmp/build.log
 
-      - name: Upload kernel, msm_kgsl.ko & DTB artifacts
+      - name: Verify firmware embedded into Image
+        run: |
+          set -euo pipefail
+          grep -c 'ath11k/QCA6390/hw2.0/amss.bin' dist/effective.config || true
+          if strings -a dist/Image-full | grep -q 'ath11k/QCA6390/hw2.0/m3.bin'; then
+            echo 'OK: ath11k firmware names inside Image-full'
+          else
+            echo 'ERROR: ath11k firmware names NOT found inside Image-full' >&2
+            exit 1
+          fi
+          strings -a dist/Image-full | grep -m3 -E 'ath11k/QCA6390|qcom/sdx55m' || true
+          ls -lh dist
+
+      - name: Upload kernel, modules & DTB artifacts
         uses: actions/upload-artifact@v7
         with:
           name: alioth-ack618-${{ github.run_number }}
           path: |
             dist/*
           retention-days: 14
+
+      - name: Publish release assets
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: k40-fw-${{ github.run_number }}
+          name: K40 ACK6.18 built-in WiFi/SDX55M firmware (run ${{ github.run_number }})
+          body: |
+            Image-full with built-in ath11k QCA6390 firmware (amss/m3/board/board-2/regdb) and SDX55M sbl1.
+            Kernel release 6.18.68-Ikun-KirinNova, same config as run72 plus the built-in firmware list.
+          files: |
+            dist/Image-full
+            dist/Image.gz
+            dist/msm_kgsl.ko
+            dist/camera.ko
+            dist/mhi_pci_generic.ko
+            dist/effective.config
+            dist/Module.symvers
