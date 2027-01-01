@@ -20,6 +20,8 @@ working sm8250 kernel's gpi_of_match table.
 Usage: gpi-sm8250-ee-offset.py <path to drivers/dma/qcom/gpi.c>
 """
 
+import os
+import subprocess
 import sys
 
 if len(sys.argv) != 2:
@@ -31,17 +33,24 @@ src = open(path).read()
 
 if "sm8250-gpi-dma-0" in src:
     print("   gpi: already patched")
-    sys.exit(0)
+else:
+    anchor = '\t{ .compatible = "qcom,sm8250-gpi-dma", .data = (void *)0x0 },\n'
+    if anchor not in src:
+        print("   gpi: anchor not found in %s" % path)
+        sys.exit(1)
 
-anchor = '\t{ .compatible = "qcom,sm8250-gpi-dma", .data = (void *)0x0 },\n'
-if anchor not in src:
-    print("   gpi: anchor not found in %s" % path)
-    sys.exit(1)
+    add = (
+        '\t{ .compatible = "qcom,sm8250-gpi-dma-0", .data = (void *)0x1000 },\n'
+        '\t{ .compatible = "qcom,sm8250-gpi-dma-1", .data = (void *)0x6000 },\n'
+    )
+    src = src.replace(anchor, anchor + add, 1)
+    open(path, "w").write(src)
+    print("   gpi: added sm8250-gpi-dma-0 (ee 0x1000) / -1 (ee 0x6000)")
 
-add = (
-    '\t{ .compatible = "qcom,sm8250-gpi-dma-0", .data = (void *)0x1000 },\n'
-    '\t{ .compatible = "qcom,sm8250-gpi-dma-1", .data = (void *)0x6000 },\n'
-)
-src = src.replace(anchor, anchor + add, 1)
-open(path, "w").write(src)
-print("   gpi: added sm8250-gpi-dma-0 (ee 0x1000) / -1 (ee 0x6000)")
+# alioth: apply the SDX55M MHI fixes from the 12-31/01-01 on-device runs
+# (psyche_mhi_fast_suspend default off, allow power-up from SECONDARY BOOTLOADER).
+# Hooked here instead of editing build-ci.sh: this is the first patch step that
+# runs after patch-psyche-for-alioth.py has ported pci_generic.c.
+_mhi_fix = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "patch-mhi-alioth-fixes.py")
+subprocess.run([sys.executable, _mhi_fix, path], check=False)
